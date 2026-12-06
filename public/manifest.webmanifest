@@ -1,0 +1,11 @@
+{
+  "name": "Gas Tracker",
+  "short_name": "Gas Tracker",
+  "description": "Gas mileage and cost tracker. All data stays in your browser.",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#ffffff",
+  "theme_color": "#1565c0",
+  "icons": [{ "src": "./icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" }]
+}
