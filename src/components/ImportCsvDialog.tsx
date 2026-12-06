@@ -8,14 +8,14 @@ import { useData } from '../state/DataContext';
 import { ConfirmDialog } from './ConfirmDialog';
 
 export function ImportCsvDialog({ parsed, onClose }: { parsed: ParsedCsv; onClose: () => void }) {
-  const { cars, purchases, gasTypes, importCsv, notify } = useData();
+  const { cars, purchases, gasTypes, stations, importCsv, notify } = useData();
   const [createMissing, setCreateMissing] = useState(true);
   const [includeDupes, setIncludeDupes] = useState(false);
   const [busy, setBusy] = useState(false);
 
   const plan = useMemo(
-    () => planCsvImport(parsed.rows, cars, purchases, { createMissingCars: createMissing, includeDuplicates: includeDupes }, gasTypes),
-    [parsed, cars, purchases, gasTypes, createMissing, includeDupes],
+    () => planCsvImport(parsed.rows, cars, purchases, { createMissingCars: createMissing, includeDuplicates: includeDupes }, gasTypes, stations),
+    [parsed, cars, purchases, gasTypes, stations, createMissing, includeDupes],
   );
   const count = (s: string) => plan.items.filter((i) => i.status === s).length;
   const errors = count('error');
@@ -56,6 +56,9 @@ export function ImportCsvDialog({ parsed, onClose }: { parsed: ParsedCsv; onClos
         </Typography>
         {plan.newGasTypes.length > 0 && (
           <Alert severity="info">New gas type(s) will also be created: {plan.newGasTypes.map((g) => g.name).join(', ')}.</Alert>
+        )}
+        {plan.newStations.length > 0 && (
+          <Alert severity="info">New gas station(s) will be added to the bottom of your list: {plan.newStations.map((s) => s.name).join(', ')}.</Alert>
         )}
         {plan.missingCars.length > 0 && (
           <FormControlLabel

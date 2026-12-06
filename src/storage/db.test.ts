@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import type { Car, Purchase } from '../domain/types';
 import { openDB } from 'idb';
 import { DEFAULT_GAS_TYPES } from '../domain/constants';
+import { seedStations } from '../domain/stations';
 import * as db from './db';
 
 const car = (id: string): Car => ({ id, name: id, archived: false, createdAt: 'x' });
@@ -67,5 +68,38 @@ describe('storage', () => {
     expect((await db.loadAll(d)).gasTypes).toHaveLength(DEFAULT_GAS_TYPES.length);
     await db.replaceAll(d, [], [], [{ id: 'z', name: 'Z' }]);
     expect((await db.loadAll(d)).gasTypes).toEqual([{ id: 'z', name: 'Z' }]);
+  });
+
+  it('seeds stations, and on upgrade appends custom brands already used by purchases', async () => {
+    const old = await openDB('t5', 2, {
+      upgrade(d) {
+        d.createObjectStore('cars', { keyPath: 'id' });
+        d.createObjectStore('purchases', { keyPath: 'id' }).createIndex('carId', 'carId');
+        d.createObjectStore('meta', { keyPath: 'key' });
+        d.createObjectStore('gasTypes', { keyPath: 'id' });
+      },
+    });
+    await old.put('purchases', { ...p('1', 'A'), stationBrand: "Joe's Gas" });
+    await old.put('purchases', { ...p('2', 'A'), stationBrand: 'shell' });
+    old.close();
+    const d = await db.openDatabase('t5');
+    const { stations } = await db.loadAll(d);
+    const names = stations.map((s) => s.name);
+    expect(names.slice(0, 3)).toEqual(seedStations().slice(0, 3).map((s) => s.name));
+    expect(names[names.length - 1]).toBe("Joe's Gas");
+    expect(names.filter((n) => n.toLowerCase() === 'shell')).toHaveLength(1);
+    expect(stations.map((s) => s.order)).toEqual(stations.map((_, i) => i));
+  });
+
+  it('persists station order and default, and creates a station atomically with its purchase', async () => {
+    const d = await db.openDatabase('t6');
+    const seed = seedStations();
+    const next = [{ ...seed[3], order: 0, isDefault: true }, { ...seed[0], order: 1 }];
+    await db.replaceStations(d, next);
+    expect((await db.loadAll(d)).stations).toEqual(next);
+    await db.putPurchaseWithStations(d, p('9', 'A'), [{ id: 'n', name: 'New', order: 2 }]);
+    const all = await db.loadAll(d);
+    expect(all.stations.map((s) => s.name)).toEqual([seed[3].name, seed[0].name, 'New']);
+    expect(all.purchases.map((x) => x.id)).toEqual(['9']);
   });
 });

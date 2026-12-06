@@ -1,22 +1,30 @@
 import { STATE_CODES } from './constants';
-import type { Car, GasType, Purchase } from './types';
+import { appendMissing, findStation, normalizeOrder } from './stations';
+import type { Car, GasType, Purchase, Station } from './types';
 import { validatePurchase } from './validate';
 
 export interface Backup {
   app: 'gas-tracker';
-  version: 2;
+  version: 3;
   exportedAt: string;
   gasTypes: GasType[];
+  stations: Station[];
   cars: Car[];
   purchases: Purchase[];
 }
 
-export function buildBackup(cars: Car[], purchases: Purchase[], gasTypes: GasType[] = []): string {
+export function buildBackup(
+  cars: Car[],
+  purchases: Purchase[],
+  gasTypes: GasType[] = [],
+  stations: Station[] = [],
+): string {
   const b: Backup = {
     app: 'gas-tracker',
-    version: 2,
+    version: 3,
     exportedAt: new Date().toISOString(),
     gasTypes,
+    stations,
     cars,
     purchases,
   };
@@ -34,6 +42,16 @@ function readGasType(v: unknown, i: number): GasType {
   if (!isStr(v.id)) throw new Error(`gasTypes[${i}] has no id.`);
   if (!isStr(v.name) || !v.name.trim()) throw new Error(`gasTypes[${i}] has no name.`);
   return { id: v.id, name: v.name.trim() };
+}
+
+function readStation(v: unknown, i: number): Station {
+  if (!isObj(v)) throw new Error(`stations[${i}] is not an object.`);
+  if (!isStr(v.id)) throw new Error(`stations[${i}] has no id.`);
+  if (!isStr(v.name) || !v.name.trim()) throw new Error(`stations[${i}] has no name.`);
+  if (!isNum(v.order)) throw new Error(`stations[${i}] has no order.`);
+  const s: Station = { id: v.id, name: v.name.trim(), order: v.order };
+  if (v.isDefault === true) s.isDefault = true;
+  return s;
 }
 
 function readCar(v: unknown, i: number, gasIds: Set<string> | null): Car {
@@ -103,7 +121,12 @@ function readPurchase(v: unknown, i: number, carIds: Set<string>, gasIds: Set<st
 }
 
 /** Validates a JSON backup. Throws an Error with a clear message when malformed. */
-export function parseBackup(text: string): { cars: Car[]; purchases: Purchase[]; gasTypes?: GasType[] } {
+export function parseBackup(text: string): {
+  cars: Car[];
+  purchases: Purchase[];
+  gasTypes?: GasType[];
+  stations?: Station[];
+} {
   let raw: unknown;
   try {
     raw = JSON.parse(text);
@@ -111,13 +134,13 @@ export function parseBackup(text: string): { cars: Car[]; purchases: Purchase[];
     throw new Error('This file is not valid JSON.');
   }
   if (!isObj(raw) || raw.app !== 'gas-tracker') throw new Error('This is not a Gas Tracker backup file.');
-  if (raw.version !== 1 && raw.version !== 2) throw new Error(`Unsupported backup version: ${String(raw.version)}.`);
+  if (raw.version !== 1 && raw.version !== 2 && raw.version !== 3) throw new Error(`Unsupported backup version: ${String(raw.version)}.`);
   if (!Array.isArray(raw.cars) || !Array.isArray(raw.purchases)) {
     throw new Error('The backup is missing its cars or purchases list.');
   }
   // Version 1 backups predate gas types; leave the user's gas types alone for those.
   let gasTypes: GasType[] | undefined;
-  if (raw.version === 2) {
+  if (raw.version !== 1) {
     if (!Array.isArray(raw.gasTypes)) throw new Error('The backup is missing its gas types list.');
     gasTypes = raw.gasTypes.map(readGasType);
     const gids = new Set<string>();
@@ -128,6 +151,29 @@ export function parseBackup(text: string): { cars: Car[]; purchases: Purchase[];
       gids.add(g.id);
       gnames.add(g.name.toLowerCase());
     }
+  }
+  // Version 3 added the ordered station list; older backups leave the user's list alone.
+  let stations: Station[] | undefined;
+  if (raw.version === 3) {
+    if (!Array.isArray(raw.stations)) throw new Error('The backup is missing its gas stations list.');
+    stations = raw.stations.map(readStation);
+    const sids = new Set<string>();
+    const snames = new Set<string>();
+    for (const s of stations) {
+      if (sids.has(s.id)) throw new Error(`Duplicate station id: ${s.id}.`);
+      if (snames.has(s.name.toLowerCase())) throw new Error(`Duplicate station name: ${s.name}.`);
+      sids.add(s.id);
+      snames.add(s.name.toLowerCase());
+    }
+    // Keep a single default (the first, in dropdown order).
+    stations = normalizeOrder(stations);
+    let seenDefault = false;
+    stations = stations.map((s) => {
+      if (!s.isDefault) return s;
+      if (seenDefault) return { id: s.id, name: s.name, order: s.order };
+      seenDefault = true;
+      return s;
+    });
   }
   const gasIds = gasTypes ? new Set(gasTypes.map((g) => g.id)) : null;
   const cars = raw.cars.map((c, i) => readCar(c, i, gasIds));
@@ -145,10 +191,12 @@ export function parseBackup(text: string): { cars: Car[]; purchases: Purchase[];
     if (pids.has(p.id)) throw new Error(`Duplicate purchase id: ${p.id}.`);
     pids.add(p.id);
   }
-  return { cars, purchases, gasTypes };
+  return { cars, purchases, gasTypes, stations };
 }
 
 export interface MergePlan {
+  /** Stations to add (appended at the bottom of the existing list). */
+  stations: Station[];
   gasTypes: GasType[];
   cars: Car[];
   purchases: Purchase[];
@@ -164,8 +212,9 @@ export interface MergePlan {
 export function planMerge(
   existingCars: Car[],
   existingPurchases: Purchase[],
-  incoming: { cars: Car[]; purchases: Purchase[]; gasTypes?: GasType[] },
+  incoming: { cars: Car[]; purchases: Purchase[]; gasTypes?: GasType[]; stations?: Station[] },
   existingGasTypes: GasType[] = [],
+  existingStations: Station[] = [],
 ): MergePlan {
   // Gas types: same id is skipped; same name (different id) folds into the existing type.
   const gasIdByName = new Map(existingGasTypes.map((g) => [g.name.toLowerCase(), g.id]));
@@ -198,6 +247,13 @@ export function planMerge(
     }
     cars.push(c.defaultGasTypeId ? { ...c, defaultGasTypeId: mapGas(c.defaultGasTypeId) } : c);
   }
+  // Stations: names already present are skipped; the rest go to the bottom (never as default).
+  const stations: Station[] = [];
+  let order = existingStations.reduce((m, s) => Math.max(m, s.order), -1) + 1;
+  for (const s of normalizeOrder(incoming.stations ?? [])) {
+    if (findStation([...existingStations, ...stations], s.name)) continue;
+    stations.push({ id: s.id, name: s.name, order: order++ });
+  }
   const existingIds = new Set(existingPurchases.map((p) => p.id));
   const purchases: Purchase[] = [];
   let skippedPurchases = 0;
@@ -209,5 +265,7 @@ export function planMerge(
     const next = remap.has(p.carId) ? { ...p, carId: remap.get(p.carId)! } : p;
     purchases.push(p.gasTypeId ? { ...next, gasTypeId: mapGas(p.gasTypeId) } : next);
   }
-  return { gasTypes, cars, purchases, skippedCars, skippedPurchases };
+  // Brands used by incoming purchases that aren't in the list yet also go to the bottom.
+  stations.push(...appendMissing([...existingStations, ...stations], purchases.map((p) => p.stationBrand)));
+  return { stations, gasTypes, cars, purchases, skippedCars, skippedPurchases };
 }

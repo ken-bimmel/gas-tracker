@@ -4,18 +4,18 @@ import { buildBackup, parseBackup } from '../domain/backup';
 import { parsePurchaseCsv, type ParsedCsv } from '../domain/csv';
 import { FULL_TANK_NOTE } from '../domain/constants';
 import { downloadFile, todayStamp } from '../domain/download';
-import type { Car, GasType, Purchase } from '../domain/types';
+import type { Car, GasType, Purchase, Station } from '../domain/types';
 import { useData } from '../state/DataContext';
 import { ExportDialog } from './ExportDialog';
 import { ImportCsvDialog } from './ImportCsvDialog';
 import { ImportJsonDialog } from './ImportJsonDialog';
 
 export function BackupView() {
-  const { cars, purchases, gasTypes, notify } = useData();
+  const { cars, purchases, gasTypes, stations, notify } = useData();
   const jsonInput = useRef<HTMLInputElement>(null);
   const csvInput = useRef<HTMLInputElement>(null);
   const [exportingCsv, setExportingCsv] = useState(false);
-  const [jsonPlan, setJsonPlan] = useState<{ cars: Car[]; purchases: Purchase[]; gasTypes?: GasType[] } | null>(null);
+  const [jsonPlan, setJsonPlan] = useState<{ cars: Car[]; purchases: Purchase[]; gasTypes?: GasType[]; stations?: Station[] } | null>(null);
   const [csvParsed, setCsvParsed] = useState<ParsedCsv | null>(null);
   const [error, setError] = useState('');
 
@@ -43,13 +43,13 @@ export function BackupView() {
         <CardContent>
           <Typography variant="h6" component="h2">Full backup (JSON)</Typography>
           <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
-            All cars (including archived), purchases, and gas types. Use it to back up or move your data to another device.
+            All cars (including archived), purchases, gas types, and your gas station list. Use it to back up or move your data to another device.
           </Typography>
           <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1}>
             <Button
               variant="contained"
               onClick={() => {
-                downloadFile(`gas-tracker-backup-${todayStamp()}.json`, buildBackup(cars, purchases, gasTypes), 'application/json');
+                downloadFile(`gas-tracker-backup-${todayStamp()}.json`, buildBackup(cars, purchases, gasTypes, stations), 'application/json');
                 notify('Backup downloaded.', 'success');
               }}
             >

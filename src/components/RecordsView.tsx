@@ -12,7 +12,7 @@ import FilterListIcon from '@mui/icons-material/FilterList';
 import type { Dayjs } from 'dayjs';
 import { analyzeChange } from '../domain/analysis';
 import type { Derived } from '../domain/calc';
-import { BRANDS, US_STATES } from '../domain/constants';
+import { US_STATES } from '../domain/constants';
 import { centsToUsd2, dateTime, gal, mpg, num, odo, place, usd2, usd3 } from '../domain/format';
 import type { Car, Purchase } from '../domain/types';
 import { useData } from '../state/DataContext';
@@ -64,7 +64,7 @@ function compare(a: string | number | null, b: string | number | null): number {
 }
 
 export function RecordsView({ onAdd }: { onAdd: () => void }) {
-  const { cars, purchases, gasTypes, derived, deletePurchase, notify } = useData();
+  const { cars, purchases, gasTypes, stations, derived, deletePurchase, notify } = useData();
   const theme = useTheme();
   const mobile = useMediaQuery(theme.breakpoints.down('md'));
 
@@ -87,7 +87,10 @@ export function RecordsView({ onAdd }: { onAdd: () => void }) {
 
   const carById = useMemo(() => new Map(cars.map((c) => [c.id, c])), [cars]);
   const gasById = useMemo(() => new Map(gasTypes.map((g) => [g.id, g.name])), [gasTypes]);
-  const brands = useMemo(() => [...new Set([...BRANDS, ...purchases.map((p) => p.stationBrand)])].sort((a, b) => a.localeCompare(b)), [purchases]);
+  const brands = useMemo(
+    () => [...new Set([...stations.map((s) => s.name), ...purchases.map((p) => p.stationBrand)])].sort((a, b) => a.localeCompare(b)),
+    [stations, purchases],
+  );
 
   const rows: Row[] = useMemo(
     () =>

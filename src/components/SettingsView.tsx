@@ -6,7 +6,13 @@ import {
 import AddIcon from '@mui/icons-material/Add';
 import DeleteIcon from '@mui/icons-material/Delete';
 import EditIcon from '@mui/icons-material/Edit';
-import { newId, type GasType } from '../domain/types';
+import ArrowDownwardIcon from '@mui/icons-material/ArrowDownward';
+import ArrowUpwardIcon from '@mui/icons-material/ArrowUpward';
+import StarIcon from '@mui/icons-material/Star';
+import StarBorderIcon from '@mui/icons-material/StarBorder';
+import VerticalAlignTopIcon from '@mui/icons-material/VerticalAlignTop';
+import { findStation, MAX_STATION_NAME, moveStation, moveToTop, normalizeOrder, setDefaultStation } from '../domain/stations';
+import { newId, type GasType, type Station } from '../domain/types';
 import { useData } from '../state/DataContext';
 import { ConfirmDialog } from './ConfirmDialog';
 
@@ -65,6 +71,174 @@ function GasTypeDialog({ gas, onClose }: { gas?: GasType; onClose: () => void })
   );
 }
 
+function StationDialog({ onClose }: { onClose: () => void }) {
+  const { stations, saveStations, notify } = useData();
+  const theme = useTheme();
+  const small = useMediaQuery(theme.breakpoints.down('sm'));
+  const [name, setName] = useState('');
+  const [submitted, setSubmitted] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const trimmed = name.trim();
+  const error = !trimmed
+    ? 'Name is required.'
+    : trimmed.length > MAX_STATION_NAME
+      ? `Keep it under ${MAX_STATION_NAME} characters.`
+      : findStation(stations, trimmed)
+        ? 'That station is already in your list.'
+        : '';
+
+  async function submit() {
+    setSubmitted(true);
+    if (error) return;
+    setBusy(true);
+    // New stations go to the bottom of the list.
+    const ok = await saveStations([...stations, { id: newId(), name: trimmed, order: stations.length }]);
+    setBusy(false);
+    if (ok) {
+      notify('Gas station added to the bottom of the list.', 'success');
+      onClose();
+    }
+  }
+
+  return (
+    <Dialog open onClose={onClose} fullWidth maxWidth="xs" fullScreen={small}>
+      <DialogTitle>Add gas station</DialogTitle>
+      <DialogContent dividers>
+        <TextField
+          autoFocus
+          label="Station name"
+          value={name}
+          onChange={(e) => setName(e.target.value)}
+          error={submitted && !!error}
+          helperText={submitted && error ? error : 'It will be added to the bottom of the list. Reorder it afterwards.'}
+          onKeyDown={(e) => e.key === 'Enter' && void submit()}
+          sx={{ mt: 0.5 }}
+        />
+      </DialogContent>
+      <DialogActions>
+        <Button onClick={onClose}>Cancel</Button>
+        <Button variant="contained" onClick={submit} disabled={busy}>
+          Add
+        </Button>
+      </DialogActions>
+    </Dialog>
+  );
+}
+
+function StationsCard() {
+  const { stations, purchases, saveStations, notify } = useData();
+  const [adding, setAdding] = useState(false);
+  const [deleting, setDeleting] = useState<Station | null>(null);
+  const sorted = normalizeOrder(stations);
+  const used = (name: string) => purchases.filter((p) => p.stationBrand === name).length;
+
+  return (
+    <Card variant="outlined">
+      <CardContent>
+        <Stack direction="row" sx={{ alignItems: 'center', justifyContent: 'space-between', gap: 1 }}>
+          <Box>
+            <Typography variant="h6" component="h2">
+              Gas stations
+            </Typography>
+            <Typography variant="body2" color="text.secondary">
+              The order here is the order of the station dropdown, so put the ones you use most at the top. Star one to
+              pre-select it on new purchases. “Other…” always stays at the bottom of the dropdown; stations you add through it
+              are appended to this list.
+            </Typography>
+          </Box>
+          <Button variant="contained" startIcon={<AddIcon />} onClick={() => setAdding(true)} sx={{ flexShrink: 0 }}>
+            Add
+          </Button>
+        </Stack>
+        <List sx={{ mt: 1 }}>
+          {sorted.length === 0 && <Alert severity="info">No stations. Add one, or pick “Other…” when recording a purchase.</Alert>}
+          {sorted.map((s, i) => (
+            <ListItem key={s.id} divider disableGutters sx={{ flexWrap: 'wrap', gap: 0.5 }}>
+              <Tooltip title={s.isDefault ? 'Default station (click to clear)' : 'Make default'}>
+                <IconButton
+                  aria-label={s.isDefault ? `Clear default station ${s.name}` : `Make ${s.name} the default station`}
+                  aria-pressed={!!s.isDefault}
+                  color={s.isDefault ? 'primary' : 'default'}
+                  onClick={() => void saveStations(setDefaultStation(sorted, s.isDefault ? null : s.id))}
+                >
+                  {s.isDefault ? <StarIcon /> : <StarBorderIcon />}
+                </IconButton>
+              </Tooltip>
+              <ListItemText
+                sx={{ flex: '1 1 120px', minWidth: 0 }}
+                primary={s.name}
+                secondary={`${used(s.name)} purchase${used(s.name) === 1 ? '' : 's'}${s.isDefault ? ' · default' : ''}`}
+              />
+              <Box sx={{ whiteSpace: 'nowrap' }}>
+                <Tooltip title="Move to top">
+                  <span>
+                    <IconButton aria-label={`Move ${s.name} to top`} disabled={i === 0} onClick={() => void saveStations(moveToTop(sorted, s.id))}>
+                      <VerticalAlignTopIcon />
+                    </IconButton>
+                  </span>
+                </Tooltip>
+                <Tooltip title="Move up">
+                  <span>
+                    <IconButton aria-label={`Move ${s.name} up`} disabled={i === 0} onClick={() => void saveStations(moveStation(sorted, s.id, -1))}>
+                      <ArrowUpwardIcon />
+                    </IconButton>
+                  </span>
+                </Tooltip>
+                <Tooltip title="Move down">
+                  <span>
+                    <IconButton
+                      aria-label={`Move ${s.name} down`}
+                      disabled={i === sorted.length - 1}
+                      onClick={() => void saveStations(moveStation(sorted, s.id, 1))}
+                    >
+                      <ArrowDownwardIcon />
+                    </IconButton>
+                  </span>
+                </Tooltip>
+                <Tooltip title="Delete">
+                  <IconButton aria-label={`Delete ${s.name}`} onClick={() => setDeleting(s)}>
+                    <DeleteIcon />
+                  </IconButton>
+                </Tooltip>
+              </Box>
+            </ListItem>
+          ))}
+          {sorted.length > 0 && (
+            <ListItem disableGutters>
+              <ListItemText sx={{ pl: 1.5 }} primary="Other…" secondary="Always last in the dropdown. Not editable." slotProps={{ primary: { color: 'text.secondary' } }} />
+            </ListItem>
+          )}
+        </List>
+      </CardContent>
+
+      {adding && <StationDialog onClose={() => setAdding(false)} />}
+
+      <ConfirmDialog
+        open={!!deleting}
+        title={`Remove ${deleting?.name ?? 'station'}?`}
+        confirmLabel="Remove"
+        destructive
+        onCancel={() => setDeleting(null)}
+        onConfirm={async () => {
+          const s = deleting!;
+          setDeleting(null);
+          if (await saveStations(sorted.filter((x) => x.id !== s.id))) notify(`${s.name} removed from your list.`, 'success');
+        }}
+      >
+        {deleting && (
+          <Typography>
+            This removes “{deleting.name}” from the dropdown{deleting.isDefault ? ' and clears your default station' : ''}.
+            {used(deleting.name) > 0
+              ? ` The ${used(deleting.name)} existing purchase(s) keep their station name and are not changed.`
+              : ''}{' '}
+            You can add it back at any time.
+          </Typography>
+        )}
+      </ConfirmDialog>
+    </Card>
+  );
+}
+
 export function SettingsView() {
   const { gasTypes, cars, purchases, deleteGasType, notify } = useData();
   const [editing, setEditing] = useState<GasType | 'new' | null>(null);
@@ -80,6 +254,7 @@ export function SettingsView() {
       <Typography variant="h5" component="h1">
         Settings
       </Typography>
+      <StationsCard />
       <Card variant="outlined">
         <CardContent>
           <Stack direction="row" sx={{ alignItems: 'center', justifyContent: 'space-between', gap: 1 }}>

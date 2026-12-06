@@ -1,8 +1,9 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { deriveAll, type Derived } from '../domain/calc';
 import { planMerge } from '../domain/backup';
+import { appendMissing, normalizeOrder, sortStations } from '../domain/stations';
 import type { CsvImportPlan } from '../domain/importPlan';
-import type { Car, GasType, Meta, Purchase } from '../domain/types';
+import type { Car, GasType, Meta, Purchase, Station } from '../domain/types';
 import * as db from '../storage/db';
 
 export interface Toast {
@@ -16,6 +17,8 @@ export interface DataApi {
   cars: Car[];
   purchases: Purchase[];
   gasTypes: GasType[];
+  /** Gas station dropdown list, in display order. */
+  stations: Station[];
   meta: Meta;
   derived: Map<string, Derived>;
   toast: Toast | null;
@@ -27,10 +30,12 @@ export interface DataApi {
   deleteCar: (id: string) => Promise<boolean>;
   saveGasType: (g: GasType) => Promise<boolean>;
   deleteGasType: (id: string) => Promise<boolean>;
-  savePurchase: (p: Purchase) => Promise<boolean>;
+  /** `newStations` are saved in the same transaction (used when "Other" creates a station). */
+  savePurchase: (p: Purchase, newStations?: Station[]) => Promise<boolean>;
+  saveStations: (next: Station[]) => Promise<boolean>;
   deletePurchase: (id: string) => Promise<boolean>;
   updateMeta: (patch: Partial<Meta>) => Promise<void>;
-  importBackup: (incoming: { cars: Car[]; purchases: Purchase[]; gasTypes?: GasType[] }, mode: 'replace' | 'merge') => Promise<boolean>;
+  importBackup: (incoming: { cars: Car[]; purchases: Purchase[]; gasTypes?: GasType[]; stations?: Station[] }, mode: 'replace' | 'merge') => Promise<boolean>;
   importCsv: (plan: CsvImportPlan) => Promise<boolean>;
 }
 
@@ -51,6 +56,7 @@ export function DataProvider({ children }: { children: ReactNode }) {
   const [cars, setCars] = useState<Car[]>([]);
   const [purchases, setPurchases] = useState<Purchase[]>([]);
   const [gasTypes, setGasTypes] = useState<GasType[]>([]);
+  const [stations, setStations] = useState<Station[]>([]);
   const [meta, setMeta] = useState<Meta>({});
   const [toast, setToast] = useState<Toast | null>(null);
 
@@ -65,6 +71,7 @@ export function DataProvider({ children }: { children: ReactNode }) {
         setCars(data.cars);
         setPurchases(data.purchases);
         setGasTypes(data.gasTypes);
+        setStations(data.stations);
         setMeta(data.meta);
         setReady(true);
         // Ask the browser not to evict our data under storage pressure.
@@ -112,6 +119,7 @@ export function DataProvider({ children }: { children: ReactNode }) {
       cars,
       purchases,
       gasTypes,
+      stations,
       meta,
       derived,
       toast,
@@ -151,10 +159,20 @@ export function DataProvider({ children }: { children: ReactNode }) {
           (d) => db.deleteGasType(d, id),
           () => setGasTypes((gs) => gs.filter((g) => g.id !== id)),
         ),
-      savePurchase: (p) =>
+      saveStations: (next) => {
+        const sorted = normalizeOrder(next);
+        return run(
+          (d) => db.replaceStations(d, sorted),
+          () => setStations(sorted),
+        );
+      },
+      savePurchase: (p, newStations = []) =>
         run(
-          (d) => db.putPurchase(d, p).then(() => undefined),
-          () => setPurchases((ps) => (ps.some((x) => x.id === p.id) ? ps.map((x) => (x.id === p.id ? p : x)) : [...ps, p])),
+          (d) => db.putPurchaseWithStations(d, p, newStations),
+          () => {
+            if (newStations.length) setStations((ss) => sortStations([...ss, ...newStations]));
+            setPurchases((ps) => (ps.some((x) => x.id === p.id) ? ps.map((x) => (x.id === p.id ? p : x)) : [...ps, p]));
+          },
         ),
       deletePurchase: (id) =>
         run(
@@ -172,19 +190,24 @@ export function DataProvider({ children }: { children: ReactNode }) {
       },
       importBackup: (incoming, mode) => {
         if (mode === 'replace') {
+          // Keep the current station list for older backups; always add brands the purchases use.
+          const base = incoming.stations ?? stations;
+          const nextStations = [...base, ...appendMissing(base, incoming.purchases.map((p) => p.stationBrand))];
           return run(
-            (d) => db.replaceAll(d, incoming.cars, incoming.purchases, incoming.gasTypes),
+            (d) => db.replaceAll(d, incoming.cars, incoming.purchases, incoming.gasTypes, nextStations),
             () => {
+              setStations(sortStations(nextStations));
               setCars(incoming.cars);
               setPurchases(incoming.purchases);
               if (incoming.gasTypes) setGasTypes(incoming.gasTypes);
             },
           );
         }
-        const plan = planMerge(cars, purchases, incoming, gasTypes);
+        const plan = planMerge(cars, purchases, incoming, gasTypes, stations);
         return run(
-          (d) => db.putMany(d, plan.cars, plan.purchases, plan.gasTypes),
+          (d) => db.putMany(d, plan.cars, plan.purchases, plan.gasTypes, plan.stations),
           () => {
+            setStations((ss) => sortStations([...ss, ...plan.stations]));
             setGasTypes((gs) => [...gs, ...plan.gasTypes]);
             setCars((cs) => [...cs, ...plan.cars]);
             setPurchases((ps) => [...ps, ...plan.purchases]);
@@ -193,15 +216,16 @@ export function DataProvider({ children }: { children: ReactNode }) {
       },
       importCsv: (plan) =>
         run(
-          (d) => db.putMany(d, plan.newCars, plan.purchases, plan.newGasTypes),
+          (d) => db.putMany(d, plan.newCars, plan.purchases, plan.newGasTypes, plan.newStations),
           () => {
+            setStations((ss) => sortStations([...ss, ...plan.newStations]));
             setGasTypes((gs) => [...gs, ...plan.newGasTypes]);
             setCars((cs) => [...cs, ...plan.newCars]);
             setPurchases((ps) => [...ps, ...plan.purchases]);
           },
         ),
     }),
-    [ready, fatalError, cars, purchases, gasTypes, meta, derived, toast, dismissToast, notify, run],
+    [ready, fatalError, cars, purchases, gasTypes, stations, meta, derived, toast, dismissToast, notify, run],
   );
 
   return <Ctx.Provider value={api}>{children}</Ctx.Provider>;

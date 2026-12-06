@@ -5,6 +5,7 @@ import { computeCost, deriveAll } from './calc';
 import { parseCsv, parsePurchaseCsv, purchasesToCsv, neutralize, toCsv } from './csv';
 import { findDuplicates } from './duplicates';
 import { planCsvImport } from './importPlan';
+import { appendMissing, moveStation, moveToTop, normalizeOrder, seedStations, setDefaultStation } from './stations';
 import type { Car, Purchase } from './types';
 import { parseDecimal, validatePurchase } from './validate';
 
@@ -224,5 +225,66 @@ describe('gas types', () => {
     expect(plan.newGasTypes.map((g) => g.name)).toEqual(['Diesel']);
     expect(plan.purchases[0].gasTypeId).toBe(plan.newGasTypes[0].id);
     expect(plan.purchases[1].gasTypeId).toBeUndefined();
+  });
+});
+
+describe('gas stations', () => {
+  const list = [
+    { id: 'a', name: 'Shell', order: 0 },
+    { id: 'b', name: 'BP', order: 1 },
+    { id: 'c', name: 'Costco', order: 2 },
+  ];
+  const names = (l: typeof list) => normalizeOrder(l).map((x) => x.name);
+
+  it('reorders, moves to top, and ignores moves past the ends', () => {
+    expect(names(moveStation(list, 'c', -1))).toEqual(['Shell', 'Costco', 'BP']);
+    expect(names(moveStation(list, 'a', 1))).toEqual(['BP', 'Shell', 'Costco']);
+    expect(moveStation(list, 'a', -1)).toBe(list);
+    expect(moveStation(list, 'c', 1)).toBe(list);
+    expect(names(moveToTop(list, 'c'))).toEqual(['Costco', 'Shell', 'BP']);
+    expect(moveToTop(list, 'a')).toBe(list);
+  });
+  it('keeps at most one default', () => {
+    const a = setDefaultStation(list, 'b');
+    expect(a.filter((x) => x.isDefault).map((x) => x.id)).toEqual(['b']);
+    const b = setDefaultStation(a, 'c');
+    expect(b.filter((x) => x.isDefault).map((x) => x.id)).toEqual(['c']);
+    expect(setDefaultStation(b, null).some((x) => x.isDefault)).toBe(false);
+  });
+  it('appends missing names at the bottom, case-insensitively and without duplicates', () => {
+    const added = appendMissing(list, ['shell', 'Joe\'s Gas', "joe's gas", ' ', 'Pilot']);
+    expect(added.map((x) => [x.name, x.order])).toEqual([["Joe's Gas", 3], ['Pilot', 4]]);
+  });
+  it('seeds the typical brands in order', () => {
+    const seed = seedStations();
+    expect(seed.map((x) => x.order)).toEqual(seed.map((_, i) => i));
+    expect(seed.some((x) => x.name === 'Shell')).toBe(true);
+  });
+  it('round-trips through the JSON backup with a single default, and v2 backups leave stations alone', () => {
+    const withDefault = setDefaultStation(list, 'b');
+    const back = parseBackup(buildBackup([car('A', 'Civic')], [], [], withDefault));
+    expect(back.stations).toEqual(withDefault);
+    const raw = JSON.parse(buildBackup([car('A', 'Civic')], [], [], list));
+    raw.stations[0].isDefault = true;
+    raw.stations[2].isDefault = true;
+    expect(parseBackup(JSON.stringify(raw)).stations!.filter((x) => x.isDefault)).toHaveLength(1);
+    raw.version = 2;
+    delete raw.stations;
+    expect(parseBackup(JSON.stringify(raw)).stations).toBeUndefined();
+  });
+  it('merge adds new stations at the bottom (never default) and brands used by incoming purchases', () => {
+    const incoming = {
+      cars: [car('A', 'Civic')],
+      purchases: [buy('A', 1, '2026-01-01T10:00', { stationBrand: 'Pilot' })],
+      stations: [{ id: 'z', name: 'Wawa', order: 0, isDefault: true }, { id: 'a2', name: 'shell', order: 1 }],
+    };
+    const plan = planMerge([], [], incoming, [], list);
+    expect(plan.stations.map((x) => [x.name, x.order, !!x.isDefault])).toEqual([['Wawa', 3, false], ['Pilot', 4, false]]);
+  });
+  it('CSV import adds unknown brands to the bottom and reuses existing spelling', () => {
+    const csv = 'Car,Date and time,Gallons,Price per gallon,Odometer,Station brand,State\nCivic,2026-01-01T10:00:00,10,3.5,100,SHELL,TX\nCivic,2026-01-02T10:00:00,10,3.5,200,Pilot,TX\n';
+    const plan = planCsvImport(parsePurchaseCsv(csv).rows, [car('A', 'Civic')], [], { createMissingCars: false, includeDuplicates: false }, [], list);
+    expect(plan.purchases.map((x) => x.stationBrand)).toEqual(['Shell', 'Pilot']);
+    expect(plan.newStations.map((x) => x.name)).toEqual(['Pilot']);
   });
 });

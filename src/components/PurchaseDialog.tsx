@@ -7,10 +7,11 @@ import { DateTimePicker } from '@mui/x-date-pickers/DateTimePicker';
 import dayjs, { type Dayjs } from 'dayjs';
 import { analyzeChange } from '../domain/analysis';
 import { computeCost } from '../domain/calc';
-import { BRANDS, US_STATES } from '../domain/constants';
+import { US_STATES } from '../domain/constants';
+import { findStation } from '../domain/stations';
 import { findDuplicates } from '../domain/duplicates';
 import { dateTime, gal, mpg, odo, usd2, usd3 } from '../domain/format';
-import { newId, type Purchase, type PurchaseInput } from '../domain/types';
+import { newId, type Purchase, type PurchaseInput, type Station } from '../domain/types';
 import { parseDecimal, validatePurchase } from '../domain/validate';
 import { useData } from '../state/DataContext';
 import { ConfirmDialog } from './ConfirmDialog';
@@ -25,18 +26,20 @@ interface Props {
 }
 
 export function PurchaseDialog({ editing, onClose }: Props) {
-  const { cars, purchases, gasTypes, meta, savePurchase, updateMeta, notify } = useData();
+  const { cars, purchases, gasTypes, stations, meta, savePurchase, updateMeta, notify } = useData();
   const theme = useTheme();
   const small = useMediaQuery(theme.breakpoints.down('sm'));
 
   // Cars that can receive purchases: active ones, plus the car of the purchase being edited.
   const selectable = cars.filter((c) => !c.archived || c.id === editing?.carId);
 
-  const brandOptions = useMemo(() => {
-    const custom = new Set<string>();
-    for (const p of purchases) if (!BRANDS.some((b) => b.toLowerCase() === p.stationBrand.toLowerCase())) custom.add(p.stationBrand);
-    return { custom: [...custom].sort((a, b) => a.localeCompare(b)) };
-  }, [purchases]);
+  // Dropdown: the user's ordered station list, plus (when editing) the record's own brand if
+  // it has since been removed from the list. "Other…" is always last.
+  const brandNames = useMemo(() => {
+    const names = stations.map((st) => st.name);
+    if (editing && editing.stationBrand && !names.includes(editing.stationBrand)) names.push(editing.stationBrand);
+    return names;
+  }, [stations, editing]);
 
   const [carId, setCarId] = useState(() => {
     if (editing) return editing.carId;
@@ -49,14 +52,10 @@ export function PurchaseDialog({ editing, onClose }: Props) {
   const [disc, setDisc] = useState(editing && editing.discountPerGallon ? editing.discountPerGallon.toFixed(3) : '');
   const [flat, setFlat] = useState(editing && editing.flatDiscount ? editing.flatDiscount.toFixed(2) : '');
   const [odometer, setOdometer] = useState(editing ? String(editing.odometer) : '');
-  const [brandChoice, setBrandChoice] = useState(() => {
-    if (!editing) return '';
-    const known = [...BRANDS, ...brandOptions.custom].find((b) => b === editing.stationBrand);
-    return known ?? OTHER;
-  });
-  const [customBrand, setCustomBrand] = useState(() =>
-    editing && ![...BRANDS, ...brandOptions.custom].includes(editing.stationBrand) ? editing.stationBrand : '',
+  const [brandChoice, setBrandChoice] = useState(() =>
+    editing ? editing.stationBrand : (stations.find((st) => st.isDefault)?.name ?? ''),
   );
+  const [customBrand, setCustomBrand] = useState('');
   const defaultGasFor = (id: string) => cars.find((c) => c.id === id)?.defaultGasTypeId ?? '';
   const [gasTypeId, setGasTypeId] = useState(editing ? (editing.gasTypeId ?? '') : defaultGasFor(carId));
   // Once the user picks a gas type themselves, changing the car no longer overwrites it.
@@ -150,12 +149,26 @@ export function PurchaseDialog({ editing, onClose }: Props) {
   );
 
   async function persist(p: Purchase) {
+    // "Other…" adds the typed brand to the bottom of the station list (unless it already exists).
+    let record = p;
+    const created: Station[] = [];
+    if (brandChoice === OTHER) {
+      const existing = findStation(stations, p.stationBrand);
+      if (existing) record = { ...p, stationBrand: existing.name };
+      else {
+        const order = stations.reduce((m, st) => Math.max(m, st.order), -1) + 1;
+        created.push({ id: newId(), name: p.stationBrand, order });
+      }
+    }
     setBusy(true);
-    const ok = await savePurchase(p);
+    const ok = await savePurchase(record, created);
     setBusy(false);
     if (!ok) return;
     void updateMeta({ lastCarId: p.carId, lastState: p.state, lastCity: p.city });
-    notify(editing ? 'Purchase updated.' : 'Purchase saved.', 'success');
+    notify(
+      `${editing ? 'Purchase updated.' : 'Purchase saved.'}${created.length ? ` “${created[0].name}” was added to your gas station list.` : ''}`,
+      'success',
+    );
     onClose();
   }
 
@@ -297,20 +310,11 @@ export function PurchaseDialog({ editing, onClose }: Props) {
               <option value="" disabled>
                 Select…
               </option>
-              {BRANDS.map((b) => (
+              {brandNames.map((b) => (
                 <option key={b} value={b}>
                   {b}
                 </option>
               ))}
-              {brandOptions.custom.length > 0 && (
-                <optgroup label="Your other brands">
-                  {brandOptions.custom.map((b) => (
-                    <option key={b} value={b}>
-                      {b}
-                    </option>
-                  ))}
-                </optgroup>
-              )}
               <option value={OTHER}>Other…</option>
             </TextField>
             {brandChoice === OTHER && (

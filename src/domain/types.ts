@@ -3,6 +3,16 @@ export interface GasType {
   name: string;
 }
 
+/** A gas station brand in the user's ordered dropdown list. */
+export interface Station {
+  id: string;
+  name: string;
+  /** Position in the dropdown (0 = top). */
+  order: number;
+  /** At most one station is the default. */
+  isDefault?: boolean;
+}
+
 export interface Car {
   id: string;
   name: string;

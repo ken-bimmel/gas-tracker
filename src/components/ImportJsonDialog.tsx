@@ -1,20 +1,20 @@
 import { useMemo, useState } from 'react';
 import { Alert, FormControlLabel, Radio, RadioGroup, Stack, Typography } from '@mui/material';
 import { planMerge } from '../domain/backup';
-import type { Car, GasType, Purchase } from '../domain/types';
+import type { Car, GasType, Purchase, Station } from '../domain/types';
 import { useData } from '../state/DataContext';
 import { ConfirmDialog } from './ConfirmDialog';
 
 interface Props {
-  incoming: { cars: Car[]; purchases: Purchase[]; gasTypes?: GasType[] };
+  incoming: { cars: Car[]; purchases: Purchase[]; gasTypes?: GasType[]; stations?: Station[] };
   onClose: () => void;
 }
 
 export function ImportJsonDialog({ incoming, onClose }: Props) {
-  const { cars, purchases, gasTypes, importBackup, notify } = useData();
+  const { cars, purchases, gasTypes, stations, importBackup, notify } = useData();
   const [mode, setMode] = useState<'merge' | 'replace'>(cars.length || purchases.length ? 'merge' : 'replace');
   const [busy, setBusy] = useState(false);
-  const plan = useMemo(() => planMerge(cars, purchases, incoming, gasTypes), [cars, purchases, incoming, gasTypes]);
+  const plan = useMemo(() => planMerge(cars, purchases, incoming, gasTypes, stations), [cars, purchases, incoming, gasTypes, stations]);
   const archived = incoming.cars.filter((c) => c.archived).length;
 
   return (

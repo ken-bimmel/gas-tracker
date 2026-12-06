@@ -1,6 +1,7 @@
 import { findDuplicates } from './duplicates';
 import type { ParsedCsvRow } from './csv';
-import { newId, type Car, type GasType, type Purchase } from './types';
+import { appendMissing, findStation } from './stations';
+import { newId, type Car, type GasType, type Purchase, type Station } from './types';
 
 export type ImportStatus = 'ok' | 'duplicate' | 'error';
 
@@ -17,6 +18,8 @@ export interface CsvImportPlan {
   items: ImportItem[];
   newCars: Car[];
   newGasTypes: GasType[];
+  /** Station brands from the file that weren't in the list; appended at the bottom. */
+  newStations: Station[];
   purchases: Purchase[];
   /** Names of cars that don't exist yet. */
   missingCars: string[];
@@ -37,6 +40,7 @@ export function planCsvImport(
   purchases: Purchase[],
   opts: CsvImportOptions,
   gasTypes: GasType[] = [],
+  stations: Station[] = [],
 ): CsvImportPlan {
   const now = new Date().toISOString();
   const carByName = new Map(cars.map((c) => [c.name.toLowerCase(), c]));
@@ -90,6 +94,7 @@ export function planCsvImport(
     const gas = resolveGas(row.gasTypeName);
     const candidate: Purchase = {
       ...row.purchase,
+      stationBrand: findStation(stations, row.purchase.stationBrand)?.name ?? row.purchase.stationBrand,
       ...(gas ? { gasTypeId: gas.id } : {}),
       id: newId(),
       carId: car.id,
@@ -122,6 +127,7 @@ export function planCsvImport(
   return {
     items,
     newCars: [...newCarByName.values()].filter((c) => usedNewCars.has(c.id)),
+    newStations: appendMissing(stations, out.map((p) => p.stationBrand)),
     newGasTypes: [...pendingGas.values()].filter((g) => usedNewGas.has(g.id)),
     purchases: out,
     missingCars: [...missing.values()],

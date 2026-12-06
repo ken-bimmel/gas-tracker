@@ -1,6 +1,6 @@
 # Gas Mileage & Cost Tracker — Requirements
 
-Status: Draft v0.4
+Status: Draft v0.5
 
 ## 1. Overview
 
@@ -64,7 +64,7 @@ A browser-only application for recording fuel purchases and tracking fuel cost a
 | flatDiscount | decimal ≥ 0 | no | Default 0; one-time amount off the total |
 | odometer | integer/decimal > 0 | yes | Current odometer reading at purchase |
 | previousOdometer | number | derived | **Inferred**, not entered (see 5.3) |
-| stationBrand | string | yes | From a preset list, or "Other" with free text |
+| stationBrand | string | yes | Chosen from the user's station list, or typed via "Other…" (which adds it to the list, see FR-36) |
 | gasTypeId | string | no | Kind of gas (e.g. Regular, Premium, Diesel). Defaults to the car's default gas type; "Not specified" is allowed (see FR-30 to FR-35) |
 | membershipUsed | boolean | yes | Default false |
 | state | string | yes | US state or DC (two-letter code, selected from list) |
@@ -102,8 +102,8 @@ The app starts with a typical list: **Regular (87), Mid-grade (89), Premium (91-
 ### 5.2 Recording Purchases
 - **FR-5** The user can add a purchase by selecting a car and entering the fields in 4.2.
 - **FR-5a** When the Add Purchase form opens, the date and time are automatically filled with the current local date and time. The user can change them using user-friendly pickers (native date and time inputs on mobile; accessible date/time pickers on desktop). The user does not have to type a date or time manually.
-- **FR-6** The station brand input is a dropdown of common brands (e.g. Shell, Chevron, Exxon, Mobil, BP, Costco, Sam's Club, Kroger, Speedway, Wawa, Sheetz, Circle K, 7-Eleven, Valero, Marathon, Texaco, Sunoco, Phillips 66, Murphy USA, Casey's) plus an **Other** option. Choosing Other reveals a required free-text field.
-- **FR-7** Previously used custom ("Other") brands should be offered as suggestions on later entries.
+- **FR-6** The station brand input is a dropdown of the user's **gas station list** (see 5.2b), shown in the user's chosen order, followed by an **Other…** option that is always last. Choosing Other… reveals a required free-text field. If a station is marked as the default, it is pre-selected on new purchases.
+- **FR-7** Saving a purchase with Other… adds the typed brand as a new station at the **bottom** of the list (a name that already exists in the list, ignoring case, reuses the existing station instead of creating a duplicate). It stays in the list, and appears in the dropdown, until the user removes it.
 - **FR-8** The form shows a live preview of the derived values (effective price, total cost, savings) as the user types.
 - **FR-9** The form remembers the last selected car, and optionally the last state/city, to speed up entry.
 - **FR-10** The user can edit and delete any existing purchase, with confirmation on delete.
@@ -116,6 +116,15 @@ The app starts with a typical list: **Regular (87), Mid-grade (89), Premium (91-
 - **FR-33** Names must be unique (case-insensitive). A gas type that is used by any purchase or is the default of any car cannot be deleted; the app explains this and suggests renaming. Renaming updates every purchase and car that uses it.
 - **FR-34** Purchases recorded before gas types existed show "Not specified" and are never modified by the upgrade.
 - **FR-35** Records can be filtered by gas type (including "Not specified"), and the gas type is shown in the table, the mobile cards, and the CSV export.
+
+### 5.2b Gas Station List (Settings)
+- **FR-36** The Settings screen has a **Gas stations** section where the user can **add**, **delete**, and **reorder** stations. The order shown there is exactly the order of the dropdown on the purchase form, so frequently used stations can be moved to the top (move up, move down, and move to top controls; usable by touch and keyboard).
+- **FR-37** New stations (added in Settings, via Other…, or discovered by an import) are appended to the bottom of the list. Names are unique (case-insensitive), 1-40 characters.
+- **FR-38** The user can mark exactly one station as the **default**, or clear it. The default is pre-selected on new purchases (not on edits). Deleting the default station clears the default.
+- **FR-39** Deleting a station only removes it from the dropdown. Existing purchases keep their station name unchanged, and when such a purchase is edited its own brand is still shown as a choice.
+- **FR-40** "Other…" is not a record: it is always the last item of the dropdown and is shown in Settings only as a non-editable note.
+- **FR-41** The list is seeded once with the typical brands (7-Eleven, BP, Casey's, Chevron, Circle K, Costco, Exxon, Kroger, Marathon, Mobil, Murphy USA, Phillips 66, Sam's Club, Sheetz, Shell, Speedway, Sunoco, Texaco, Valero, Wawa). When upgrading from a version without a station list, custom brands already used by existing purchases are appended to the bottom.
+- **FR-42** Imports keep the list consistent: brands in imported CSV rows or backups that aren't in the list are appended at the bottom (matching existing names case-insensitively, using the existing spelling).
 
 ### 5.3 Previous Odometer Inference
 - **FR-11** `previousOdometer` is never entered by the user. It is the `odometer` of the same car's immediately preceding purchase, ordered by date (ties broken by odometer, then creation time).
@@ -146,7 +155,7 @@ The app starts with a typical list: **Regular (87), Mid-grade (89), Premium (91-
 
 ### 5.7 Data Safety
 - **FR-27** Since data lives only in the browser, the app informs the user that clearing site data deletes records and recommends periodic CSV export.
-- **FR-28** **(Required for v1)** JSON full backup export and import (all cars including archived status, all purchases, and all gas types; backup format version 2, with version 1 files still importable) for backing up and moving between devices. Import shows a preview (counts of cars and purchases) and lets the user choose to replace existing data or merge; merge must not create duplicate records (matched by id; gas types and cars with the same name as an existing one are folded into it). Restoring a version 1 backup (which has no gas types) leaves the current gas types untouched. Imports are validated and rejected with a clear message if malformed; a failed import must not alter existing data.
+- **FR-28** **(Required for v1)** JSON full backup export and import (all cars including archived status, all purchases, and all gas types; gas station list, order and default; backup format version 3, with version 1 and 2 files still importable) for backing up and moving between devices. Import shows a preview (counts of cars and purchases) and lets the user choose to replace existing data or merge; merge must not create duplicate records (matched by id; gas types and cars with the same name as an existing one are folded into it). Restoring a version 1 or 2 backup (which lack gas types or the station list) leaves the current gas types and station list untouched. Merging adds new stations at the bottom and never changes the current default. Imports are validated and rejected with a clear message if malformed; a failed import must not alter existing data.
 - **FR-29** **(Required for v1)** CSV import for purchases, using the same columns as the CSV export (FR-24). Import validates every row, shows a preview with per-row errors and duplicate warnings (per FR-16a), maps rows to existing cars by name (offering to create missing cars), and only commits after the user confirms. Previous odometer, miles, MPG, and totals are recomputed rather than trusted from the file. The Gas type column is optional on import; gas type names are matched case-insensitively, and names that don't exist yet are created (and listed in the preview). A CSV exported by the app must re-import without loss.
 
 ## 6. Non-Functional Requirements
@@ -166,7 +175,7 @@ The app starts with a typical list: **Regular (87), Mid-grade (89), Premium (91-
 1. **Cars** — list, add, edit, archive/restore, delete.
 2. **Add / Edit Purchase** — form with live cost preview and date/time pickers prefilled to now.
 3. **Records** — filterable, sortable table (cards on mobile), summary stats, export button.
-4. **Settings** — manage gas types.
+4. **Settings** — manage the gas station list (add, delete, reorder, default) and gas types.
 5. **Backup & Import** — JSON backup/restore and CSV import/export.
 
 ## 8. Acceptance Criteria (Samples)
@@ -182,6 +191,10 @@ The app starts with a typical list: **Regular (87), Mid-grade (89), Premium (91-
 - Given I edit the odometer of a middle purchase, then I am warned which later records' mileage and MPG will change before I confirm.
 - Given I enter a purchase with the same car and odometer as an existing one, then I am warned of a possible duplicate and can cancel or save anyway.
 - Given a car whose default gas type is Diesel, when I open Add Purchase and choose that car, then Diesel is pre-selected; when I pick E85 myself and then switch cars, E85 stays selected.
+- Given I move "Wawa" to the top of the station list in Settings, then it is the first option in the purchase form's station dropdown, and "Other…" is still last.
+- Given I mark Costco as the default station, then a new purchase opens with Costco selected; and when I delete Costco from the list, no default remains.
+- Given I choose Other… and enter "Pilot", when I save, then "Pilot" appears at the bottom of the station list (above Other…) and stays until I remove it.
+- Given I delete a station that existing purchases use, then those purchases still show that station name.
 - Given a gas type used by at least one purchase, when I try to delete it, then it is not deleted and I'm told to rename it instead.
 - Given a database from before gas types existed, when the app upgrades, then existing records are intact (gas type "Not specified") and the typical gas types are available.
 - Given I archive a car, then it no longer appears in the Add Purchase car selector, its purchases still appear in Records and exports, and I can restore it.
