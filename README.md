@@ -12,7 +12,7 @@ npm run preview    # serve the built bundle locally
 npm test           # unit tests (Vitest)
 ```
 
-## Deploying to GitHub Pages
+<!-- ## Deploying to GitHub Pages
 
 `.github/workflows/deploy.yml` tests, builds, and publishes `dist/` on every push to `main`.
 
@@ -20,7 +20,7 @@ npm test           # unit tests (Vitest)
 2. In the repo, go to **Settings → Pages** and set **Source** to **GitHub Actions**.
 3. Push to `main` (or run the workflow manually from the Actions tab). The site appears at `https://<user>.github.io/<repo>/`.
 
-The build uses relative asset paths (`base: './'`), so it works under the `/<repo>/` sub-path with no configuration. Note that data is stored per site origin, so a backup made on `localhost` is not visible on the deployed site; use Backup → Restore to move it.
+The build uses relative asset paths (`base: './'`), so it works under the `/<repo>/` sub-path with no configuration. Note that data is stored per site origin, so a backup made on `localhost` is not visible on the deployed site; use Backup → Restore to move it. -->
 
 ## Layout
 
