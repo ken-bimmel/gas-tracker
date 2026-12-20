@@ -27,6 +27,17 @@ export interface Car {
   createdAt: string;
 }
 
+export type DrivingType = 'highway' | 'city' | 'mixed';
+export const DRIVING_TYPES: { value: DrivingType; label: string }[] = [
+  { value: 'highway', label: 'Highway' },
+  { value: 'city', label: 'City' },
+  { value: 'mixed', label: 'Mixed' },
+];
+export const drivingLabel = (d: DrivingType | undefined): string =>
+  DRIVING_TYPES.find((x) => x.value === d)?.label ?? '';
+export const parseDrivingType = (s: string): DrivingType | null =>
+  DRIVING_TYPES.find((x) => x.value === s.trim().toLowerCase())?.value ?? null;
+
 export interface Purchase {
   id: string;
   carId: string;
@@ -42,6 +53,8 @@ export interface Purchase {
   /** Optional; unset means "not specified" (e.g. records created before gas types existed). */
   gasTypeId?: string;
   membershipUsed: boolean;
+  /** Required on new records; unset for records created before this field existed. */
+  drivingType?: DrivingType;
   /** Two-letter US state / DC code. */
   state: string;
   city: string;

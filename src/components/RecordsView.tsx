@@ -14,7 +14,7 @@ import { analyzeChange } from '../domain/analysis';
 import type { Derived } from '../domain/calc';
 import { US_STATES } from '../domain/constants';
 import { centsToUsd2, dateTime, gal, mpg, num, odo, place, usd2, usd3 } from '../domain/format';
-import type { Car, Purchase } from '../domain/types';
+import { DRIVING_TYPES, drivingLabel, type Car, type Purchase } from '../domain/types';
 import { useData } from '../state/DataContext';
 import { ConfirmDialog } from './ConfirmDialog';
 import { ExportDialog } from './ExportDialog';
@@ -32,7 +32,7 @@ interface Row {
 }
 
 type SortKey =
-  | 'when' | 'car' | 'brand' | 'gas' | 'place' | 'gallons' | 'price' | 'discounts' | 'total' | 'odometer' | 'prev' | 'miles' | 'mpg' | 'member';
+  | 'when' | 'car' | 'brand' | 'gas' | 'place' | 'gallons' | 'price' | 'discounts' | 'total' | 'odometer' | 'prev' | 'miles' | 'mpg' | 'member' | 'driving';
 
 const COLUMNS: { key: SortKey; label: string; numeric?: boolean; get: (r: Row) => string | number | null; render: (r: Row) => string }[] = [
   { key: 'when', label: 'Date', get: (r) => Date.parse(r.p.purchasedAt), render: (r) => dateTime(r.p.purchasedAt) },
@@ -53,6 +53,7 @@ const COLUMNS: { key: SortKey; label: string; numeric?: boolean; get: (r: Row) =
   { key: 'prev', label: 'Prev. odometer', numeric: true, get: (r) => r.d.previousOdometer, render: (r) => odo(r.d.previousOdometer) },
   { key: 'miles', label: 'Miles', numeric: true, get: (r) => r.d.miles, render: (r) => odo(r.d.miles) },
   { key: 'mpg', label: 'MPG', numeric: true, get: (r) => r.d.mpg, render: (r) => mpg(r.d.mpg) },
+  { key: 'driving', label: 'Driving', get: (r) => drivingLabel(r.p.drivingType).toLowerCase(), render: (r) => drivingLabel(r.p.drivingType) || '—' },
   { key: 'member', label: 'Member', get: (r) => (r.p.membershipUsed ? 1 : 0), render: (r) => (r.p.membershipUsed ? 'Yes' : 'No') },
 ];
 
@@ -77,6 +78,7 @@ export function RecordsView({ onAdd }: { onAdd: () => void }) {
   const [state, setState] = useState('');
   const [gasFilter, setGasFilter] = useState('');
   const [membership, setMembership] = useState<'all' | 'yes' | 'no'>('all');
+  const [drivingFilter, setDrivingFilter] = useState('');
   const [sortKey, setSortKey] = useState<SortKey>('when');
   const [dir, setDir] = useState<'asc' | 'desc'>('desc');
   const [page, setPage] = useState(0);
@@ -114,6 +116,7 @@ export function RecordsView({ onAdd }: { onAdd: () => void }) {
       if (brand && r.p.stationBrand !== brand) return false;
       if (state && r.p.state !== state) return false;
       if (gasFilter === '__none__' ? !!r.gasName : gasFilter && r.p.gasTypeId !== gasFilter) return false;
+      if (drivingFilter === '__none__' ? !!r.p.drivingType : drivingFilter && r.p.drivingType !== drivingFilter) return false;
       if (membership === 'yes' && !r.p.membershipUsed) return false;
       if (membership === 'no' && r.p.membershipUsed) return false;
       return true;
@@ -126,7 +129,7 @@ export function RecordsView({ onAdd }: { onAdd: () => void }) {
       if (x == null || y == null) return compare(x, y);
       return sign * compare(x, y) || Date.parse(b.p.purchasedAt) - Date.parse(a.p.purchasedAt);
     });
-  }, [rows, carIds, includeArchived, from, to, brand, state, gasFilter, membership, sortKey, dir]);
+  }, [rows, carIds, includeArchived, from, to, brand, state, gasFilter, drivingFilter, membership, sortKey, dir]);
 
   const stats = useMemo(() => {
     let gallons = 0, cents = 0, savings = 0, milesSum = 0, galForMpg = 0, centsForMiles = 0;
@@ -151,7 +154,7 @@ export function RecordsView({ onAdd }: { onAdd: () => void }) {
     };
   }, [filtered]);
 
-  const activeFilters = [carIds.length > 0, !includeArchived, !!from, !!to, !!brand, !!state, !!gasFilter, membership !== 'all'].filter(Boolean).length;
+  const activeFilters = [carIds.length > 0, !includeArchived, !!from, !!to, !!brand, !!state, !!gasFilter, !!drivingFilter, membership !== 'all'].filter(Boolean).length;
   const pageRows = filtered.slice(page * perPage, page * perPage + perPage);
   const safePage = Math.min(page, Math.max(0, Math.ceil(filtered.length / perPage) - 1));
   if (safePage !== page) setPage(safePage);
@@ -162,7 +165,7 @@ export function RecordsView({ onAdd }: { onAdd: () => void }) {
   );
 
   function clearFilters() {
-    setCarIds([]); setIncludeArchived(true); setFrom(null); setTo(null); setBrand(''); setState(''); setGasFilter(''); setMembership('all'); setPage(0);
+    setCarIds([]); setIncludeArchived(true); setFrom(null); setTo(null); setBrand(''); setState(''); setGasFilter(''); setDrivingFilter(''); setMembership('all'); setPage(0);
   }
   const resetPage = <T,>(set: (v: T) => void) => (v: T) => { set(v); setPage(0); };
 
@@ -220,6 +223,11 @@ export function RecordsView({ onAdd }: { onAdd: () => void }) {
               {gasTypes.map((g) => <option key={g.id} value={g.id}>{g.name}</option>)}
               <option value="__none__">Not specified</option>
             </TextField>
+            <TextField select label="Driving type" value={drivingFilter} onChange={(e) => resetPage(setDrivingFilter)(e.target.value)} slotProps={{ select: { native: true }, inputLabel: { shrink: true } }}>
+              <option value="">All</option>
+              {DRIVING_TYPES.map((d) => <option key={d.value} value={d.value}>{d.label}</option>)}
+              <option value="__none__">Not specified</option>
+            </TextField>
             <TextField select label="Membership used" value={membership} onChange={(e) => resetPage(setMembership)(e.target.value as typeof membership)} slotProps={{ select: { native: true }, inputLabel: { shrink: true } }}>
               <option value="all">Any</option>
               <option value="yes">Yes</option>
@@ -269,7 +277,7 @@ export function RecordsView({ onAdd }: { onAdd: () => void }) {
                   <Chip size="small" label={r.carName} color={r.car?.archived ? 'default' : 'primary'} variant="outlined" />
                 </Stack>
                 <Typography variant="body2" sx={{ mt: 1 }}>
-                  {r.p.stationBrand}{r.gasName ? ` (${r.gasName})` : ''} · {place(r.p)}{r.p.membershipUsed ? ' · Member' : ''}
+                  {r.p.stationBrand}{r.gasName ? ` (${r.gasName})` : ''} · {place(r.p)}{r.p.drivingType ? ` · ${drivingLabel(r.p.drivingType)}` : ''}{r.p.membershipUsed ? ' · Member' : ''}
                 </Typography>
                 <Typography variant="body2" color="text.secondary">
                   {gal(r.p.gallons)} gal @ {usd3(r.p.pricePerGallon)}

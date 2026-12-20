@@ -1,6 +1,6 @@
 import { normalizeState } from './constants';
 import { computeCost, type Derived } from './calc';
-import type { Car, GasType, Purchase, PurchaseInput } from './types';
+import { drivingLabel, parseDrivingType, type Car, type GasType, type Purchase, type PurchaseInput } from './types';
 import { validatePurchase } from './validate';
 
 /* ---------- low-level RFC 4180 ---------- */
@@ -110,6 +110,7 @@ export const CSV_HEADERS = [
   'Station brand',
   'Gas type',
   'Membership used',
+  'Driving type',
   'State',
   'City',
 ] as const;
@@ -140,6 +141,7 @@ export function purchasesToCsv(
       neutralize(p.stationBrand),
       neutralize((p.gasTypeId && gasName.get(p.gasTypeId)) || ''),
       p.membershipUsed ? 'Yes' : 'No',
+      drivingLabel(p.drivingType),
       p.state,
       neutralize(p.city),
     ];
@@ -212,6 +214,9 @@ export function parsePurchaseCsv(text: string): ParsedCsv {
     const odometer = num(get(r, 'Odometer'), 'Odometer', errors, { required: true, decimals: 1 });
     const member = parseBool(get(r, 'Membership used'));
     if (member === null) errors.push(`Membership used "${get(r, 'Membership used')}" must be Yes or No.`);
+    const drivingRaw = get(r, 'Driving type').trim();
+    const driving = parseDrivingType(drivingRaw);
+    if (drivingRaw && !driving) errors.push(`Driving type "${drivingRaw}" must be Highway, City, or Mixed.`);
     const st = normalizeState(get(r, 'State'));
     if (!st) errors.push(`State "${get(r, 'State')}" is not a US state or DC.`);
 
@@ -224,6 +229,7 @@ export function parsePurchaseCsv(text: string): ParsedCsv {
       odometer,
       stationBrand: unneutralize(get(r, 'Station brand')).trim(),
       membershipUsed: member === true,
+      ...(driving ? { drivingType: driving } : {}),
       state: st ?? '',
       city: unneutralize(get(r, 'City')).trim(),
     };

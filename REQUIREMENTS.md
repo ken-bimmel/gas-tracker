@@ -1,6 +1,6 @@
 # Gas Mileage & Cost Tracker — Requirements
 
-Status: Draft v0.5
+Status: Draft v0.6
 
 ## 1. Overview
 
@@ -64,11 +64,12 @@ A browser-only application for recording fuel purchases and tracking fuel cost a
 | flatDiscount | decimal ≥ 0 | no | Default 0; one-time amount off the total |
 | odometer | integer/decimal > 0 | yes | Current odometer reading at purchase |
 | previousOdometer | number | derived | **Inferred**, not entered (see 5.3) |
-| stationBrand | string | yes | Chosen from the user's station list, or typed via "Other…" (which adds it to the list, see FR-36) |
+| stationBrand | string | yes | Pre-filled from the last saved record (see FR-47). Chosen from the user's station list, or typed via "Other…" (which adds it to the list, see FR-36) |
 | gasTypeId | string | no | Kind of gas (e.g. Regular, Premium, Diesel). Defaults to the car's default gas type; "Not specified" is allowed (see FR-30 to FR-35) |
 | membershipUsed | boolean | yes | Default false |
-| state | string | yes | US state or DC (two-letter code, selected from list) |
-| city | string | no | Free text; may be left blank |
+| drivingType | enum: `highway` \| `city` \| `mixed` | yes for new records | Kind of driving since the previous fill-up. Required on every new purchase (default City on the form). Records created before this field existed, and imported rows that lack it, stay blank (see FR-43 to FR-46) |
+| state | string | yes | US state or DC (two-letter code, selected from list). Pre-filled from the last saved record (see FR-47) |
+| city | string | no | Free text; may be left blank. Pre-filled from the last saved record while the state is unchanged (see FR-48) |
 | createdAt / updatedAt | timestamp | auto | |
 
 ### 4.3 Gas Type
@@ -102,10 +103,10 @@ The app starts with a typical list: **Regular (87), Mid-grade (89), Premium (91-
 ### 5.2 Recording Purchases
 - **FR-5** The user can add a purchase by selecting a car and entering the fields in 4.2.
 - **FR-5a** When the Add Purchase form opens, the date and time are automatically filled with the current local date and time. The user can change them using user-friendly pickers (native date and time inputs on mobile; accessible date/time pickers on desktop). The user does not have to type a date or time manually.
-- **FR-6** The station brand input is a dropdown of the user's **gas station list** (see 5.2b), shown in the user's chosen order, followed by an **Other…** option that is always last. Choosing Other… reveals a required free-text field. If a station is marked as the default, it is pre-selected on new purchases.
+- **FR-6** The station brand input is a dropdown of the user's **gas station list** (see 5.2b), shown in the user's chosen order, followed by an **Other…** option that is always last. Choosing Other… reveals a required free-text field. Pre-selection on new purchases follows FR-47 (last saved record), falling back to the default station (FR-38) only when there are no records.
 - **FR-7** Saving a purchase with Other… adds the typed brand as a new station at the **bottom** of the list (a name that already exists in the list, ignoring case, reuses the existing station instead of creating a duplicate). It stays in the list, and appears in the dropdown, until the user removes it.
 - **FR-8** The form shows a live preview of the derived values (effective price, total cost, savings) as the user types.
-- **FR-9** The form remembers the last selected car, and optionally the last state/city, to speed up entry.
+- **FR-9** The form remembers the last selected car to speed up entry. Station brand, state, and city defaults are governed by FR-47 to FR-49.
 - **FR-10** The user can edit and delete any existing purchase, with confirmation on delete.
 - **FR-10a** The purchase form includes a **Gas type** selector listing the user's gas types plus "Not specified".
 
@@ -126,6 +127,18 @@ The app starts with a typical list: **Regular (87), Mid-grade (89), Premium (91-
 - **FR-41** The list is seeded once with the typical brands (7-Eleven, BP, Casey's, Chevron, Circle K, Costco, Exxon, Kroger, Marathon, Mobil, Murphy USA, Phillips 66, Sam's Club, Sheetz, Shell, Speedway, Sunoco, Texaco, Valero, Wawa). When upgrading from a version without a station list, custom brands already used by existing purchases are appended to the bottom.
 - **FR-42** Imports keep the list consistent: brands in imported CSV rows or backups that aren't in the list are appended at the bottom (matching existing names case-insensitively, using the existing spelling).
 
+### 5.2c Driving Type
+- **FR-43** The purchase form has a **Driving type** radio group with the options **Highway**, **City**, and **Mixed**, describing the driving done since the previous fill-up. It is a single-choice radio selection (not a dropdown), laid out so each option is a touch target of at least 44×44 px.
+- **FR-44** On a new purchase, **City** is pre-selected. The field is required: a new purchase cannot be saved without a selection, and a missing selection shows a field-level error announced to assistive tech (NFR-4). Because City is pre-selected, this only matters if the user clears it or a record is loaded without a value.
+- **FR-45** Existing records created before this field existed keep a blank driving type and are never modified by the upgrade. Editing such a record does **not** force a selection: the radio group is shown with nothing selected and the record may be saved with it still blank. Once the user picks a value on an existing record they may change it to another value but not clear it back to blank. (City is not pre-selected when editing a record that has no value.)
+- **FR-46** Driving type is shown in the Records table and mobile cards (blank shown as "—"), can be used as a Records filter (Highway, City, Mixed, and "Not specified" for blank), and is included in the CSV export (FR-24) and JSON backup. The CSV import column is optional: a missing or empty value imports as blank, and any other value must be Highway, City, or Mixed (case-insensitive) or the row is flagged as an error in the import preview. Rows imported without a value remain blank and are not rejected.
+
+### 5.2d Location and Station Defaults
+- **FR-47** On a new purchase, **Station brand** and **State** default to the values of the **last saved record**, regardless of which car that record belongs to or which car is currently selected. "Last saved record" means the record with the most recent purchase date and time (`purchasedAt`), across all cars; ties are broken by creation time. Back-dating a new purchase therefore does not change the defaults unless it becomes the latest-dated record. Editing or deleting records recomputes which record is latest. If there is no saved record at all, State is blank and Station is blank unless a default station is set (FR-38), in which case the default station is pre-selected.
+- **FR-48** **City** is auto-populated with the city of the last saved record (latest-dated, as defined in FR-47). If that record has no city, or there is no previous record, City is blank.
+- **FR-49** If the user changes State from its pre-filled value, City is immediately reset to blank. Changing State back to the originally pre-filled value does not restore the city. Choosing a different Station brand does not affect City. The user can always overwrite or clear any pre-filled value, and the pre-filled values are not locked in: changing the selected car does not change them.
+- **FR-50** These defaults apply only when adding a purchase, not when editing one; an edited record always shows its own saved station, state, and city. A last-saved station that has since been removed from the station list (FR-39) is still pre-selected for that one form (shown as a choice, as in FR-39) but is not re-added to the list unless the purchase is saved with it via the normal rules.
+
 ### 5.3 Previous Odometer Inference
 - **FR-11** `previousOdometer` is never entered by the user. It is the `odometer` of the same car's immediately preceding purchase, ordered by date (ties broken by odometer, then creation time).
 - **FR-12** For a car's earliest purchase, `previousOdometer` is the car's `initialOdometer` if set; otherwise it is empty and mileage metrics for that record show as "—".
@@ -141,22 +154,22 @@ The app starts with a typical list: **Regular (87), Mid-grade (89), Premium (91-
 - **FR-17a** The app assumes the tank is filled to full at every purchase, so MPG is calculated as miles since the previous purchase divided by gallons in the current purchase. This assumption must be stated in plain text in the application, in at least these places: the Add/Edit Purchase form (near the gallons field), and the Records view next to the MPG column/summary. Suggested wording: *"Mileage assumes you fill the tank completely at every fuel stop. Partial fill-ups will make MPG inaccurate."* The same note is included in any help/about text.
 
 ### 5.5 Reviewing Records
-- **FR-18** A records view lists purchases in a table showing: date and time, car, station, city/state, gallons, price/gal, discounts, total cost, odometer, previous odometer, miles, MPG, membership.
-- **FR-19** The table supports filtering (by car, date range, brand, state, membership used) and sorting by any column. Default sort is newest first.
+- **FR-18** A records view lists purchases in a table showing: date and time, car, station, city/state, gallons, price/gal, discounts, total cost, odometer, previous odometer, miles, MPG, membership, driving type.
+- **FR-19** The table supports filtering (by car, date range, brand, state, membership used, driving type) and sorting by any column. Default sort is newest first.
 - **FR-20** A summary section shows, for the current filter: total gallons, total spend, total savings, average MPG, average cost per gallon, and average cost per mile.
 - **FR-21** An empty state explains how to add the first record.
 
 ### 5.6 CSV Export
 - **FR-22** The user can download purchases as a `.csv` file entirely in the browser.
 - **FR-23** The user can export all cars together or a single car, and respect the active filters (choice offered at export time).
-- **FR-24** Columns: car name, date and time (ISO 8601, local time), gallons, price per gallon, discount per gallon, flat discount, effective price per gallon, total cost, odometer, previous odometer, miles driven, MPG, station brand, gas type, membership used, state, city.
+- **FR-24** Columns: car name, date and time (ISO 8601, local time), gallons, price per gallon, discount per gallon, flat discount, effective price per gallon, total cost, odometer, previous odometer, miles driven, MPG, station brand, gas type, membership used, driving type, state, city.
 - **FR-25** CSV must be RFC 4180 compliant (header row, UTF-8, properly quoted/escaped fields), and values must be neutralized against spreadsheet formula injection (cells starting with `=`, `+`, `-`, `@` are prefixed).
 - **FR-26** File name format: `gas-tracker-<car or all>-<YYYY-MM-DD>.csv`.
 
 ### 5.7 Data Safety
 - **FR-27** Since data lives only in the browser, the app informs the user that clearing site data deletes records and recommends periodic CSV export.
-- **FR-28** **(Required for v1)** JSON full backup export and import (all cars including archived status, all purchases, and all gas types; gas station list, order and default; backup format version 3, with version 1 and 2 files still importable) for backing up and moving between devices. Import shows a preview (counts of cars and purchases) and lets the user choose to replace existing data or merge; merge must not create duplicate records (matched by id; gas types and cars with the same name as an existing one are folded into it). Restoring a version 1 or 2 backup (which lack gas types or the station list) leaves the current gas types and station list untouched. Merging adds new stations at the bottom and never changes the current default. Imports are validated and rejected with a clear message if malformed; a failed import must not alter existing data.
-- **FR-29** **(Required for v1)** CSV import for purchases, using the same columns as the CSV export (FR-24). Import validates every row, shows a preview with per-row errors and duplicate warnings (per FR-16a), maps rows to existing cars by name (offering to create missing cars), and only commits after the user confirms. Previous odometer, miles, MPG, and totals are recomputed rather than trusted from the file. The Gas type column is optional on import; gas type names are matched case-insensitively, and names that don't exist yet are created (and listed in the preview). A CSV exported by the app must re-import without loss.
+- **FR-28** **(Required for v1)** JSON full backup export and import (all cars including archived status, all purchases, and all gas types; gas station list, order and default; backup format version 4, with version 1 to 3 files still importable; driving type is stored per purchase and is optional in the file) for backing up and moving between devices. Import shows a preview (counts of cars and purchases) and lets the user choose to replace existing data or merge; merge must not create duplicate records (matched by id; gas types and cars with the same name as an existing one are folded into it). Restoring a version 1 or 2 backup (which lack gas types or the station list) leaves the current gas types and station list untouched; backups older than version 4 import with driving type blank. Merging adds new stations at the bottom and never changes the current default. Imports are validated and rejected with a clear message if malformed; a failed import must not alter existing data.
+- **FR-29** **(Required for v1)** CSV import for purchases, using the same columns as the CSV export (FR-24). Import validates every row, shows a preview with per-row errors and duplicate warnings (per FR-16a), maps rows to existing cars by name (offering to create missing cars), and only commits after the user confirms. Previous odometer, miles, MPG, and totals are recomputed rather than trusted from the file. The Gas type and Driving type columns are optional on import (see FR-46); gas type names are matched case-insensitively, and names that don't exist yet are created (and listed in the preview). A CSV exported by the app must re-import without loss.
 
 ## 6. Non-Functional Requirements
 
@@ -201,6 +214,16 @@ The app starts with a typical list: **Regular (87), Mid-grade (89), Premium (91-
 - Given I export a JSON backup and import it into an empty browser, then all cars (including archived) and purchases are restored identically.
 - Given a CSV with an invalid row, then the import preview flags that row and nothing is saved until I confirm.
 - Given a 360px-wide phone screen, then I can add a purchase and read the records without horizontal scrolling.
+- Given I open Add Purchase, then Driving type shows City selected; when I choose Highway and save, the record stores Highway.
+- Given a new purchase with no Driving type selected, then it cannot be saved and the field shows an error.
+- Given a record created before driving type existed, when I edit and save it without choosing one, then it saves and the driving type stays blank ("—" in Records).
+- Given my last saved record was Shell in Austin, TX for Car A, when I add a purchase for Car B, then Station is Shell, State is TX, and City is Austin.
+- Given a fresh install with no records and no default station, then Station, State, and City are blank on the new purchase form.
+- Given the form is pre-filled with TX and Austin, when I change State to OK, then City becomes blank; and when I change State back to TX, City stays blank.
+- Given my last saved record has no city, then City is blank on the next new purchase and State and Station are still pre-filled.
+- Given I back-date a purchase to last year and save it, then the next new purchase still pre-fills from the latest-dated record, not from the back-dated one.
+- Given no records and Costco set as the default station, then a new purchase opens with Costco selected and State and City blank; once a record exists, Station follows the latest-dated record instead.
+- Given a CSV without a Driving type column, then it imports with every row's driving type blank and no errors.
 
 ## 9. Open Questions
 

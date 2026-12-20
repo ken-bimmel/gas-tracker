@@ -1,11 +1,11 @@
 import { STATE_CODES } from './constants';
 import { appendMissing, findStation, normalizeOrder } from './stations';
-import type { Car, GasType, Purchase, Station } from './types';
+import { parseDrivingType, type Car, type GasType, type Purchase, type Station } from './types';
 import { validatePurchase } from './validate';
 
 export interface Backup {
   app: 'gas-tracker';
-  version: 3;
+  version: 4;
   exportedAt: string;
   gasTypes: GasType[];
   stations: Station[];
@@ -21,7 +21,7 @@ export function buildBackup(
 ): string {
   const b: Backup = {
     app: 'gas-tracker',
-    version: 3,
+    version: 4,
     exportedAt: new Date().toISOString(),
     gasTypes,
     stations,
@@ -115,6 +115,11 @@ function readPurchase(v: unknown, i: number, carIds: Set<string>, gasIds: Set<st
     if (!gasIds.has(v.gasTypeId)) throw new Error(`purchases[${i}] refers to an unknown gas type.`);
     p.gasTypeId = v.gasTypeId;
   }
+  if (v.drivingType != null) {
+    const dt = typeof v.drivingType === 'string' ? parseDrivingType(v.drivingType) : null;
+    if (!dt) throw new Error(`purchases[${i}].drivingType must be highway, city, or mixed.`);
+    p.drivingType = dt;
+  }
   const problems = validatePurchase(p);
   if (problems.length) throw new Error(`purchases[${i}]: ${problems[0]}`);
   return p;
@@ -134,7 +139,7 @@ export function parseBackup(text: string): {
     throw new Error('This file is not valid JSON.');
   }
   if (!isObj(raw) || raw.app !== 'gas-tracker') throw new Error('This is not a Gas Tracker backup file.');
-  if (raw.version !== 1 && raw.version !== 2 && raw.version !== 3) throw new Error(`Unsupported backup version: ${String(raw.version)}.`);
+  if (raw.version !== 1 && raw.version !== 2 && raw.version !== 3 && raw.version !== 4) throw new Error(`Unsupported backup version: ${String(raw.version)}.`);
   if (!Array.isArray(raw.cars) || !Array.isArray(raw.purchases)) {
     throw new Error('The backup is missing its cars or purchases list.');
   }
@@ -154,7 +159,7 @@ export function parseBackup(text: string): {
   }
   // Version 3 added the ordered station list; older backups leave the user's list alone.
   let stations: Station[] | undefined;
-  if (raw.version === 3) {
+  if (raw.version === 3 || raw.version === 4) {
     if (!Array.isArray(raw.stations)) throw new Error('The backup is missing its gas stations list.');
     stations = raw.stations.map(readStation);
     const sids = new Set<string>();

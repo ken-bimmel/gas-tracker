@@ -1,17 +1,18 @@
 import { useMemo, useState } from 'react';
 import {
-  Alert, Autocomplete, Box, Button, Dialog, DialogActions, DialogContent, DialogTitle, FormControlLabel,
-  InputAdornment, List, ListItem, ListItemText, Stack, Switch, TextField, Typography, useMediaQuery, useTheme,
+  Alert, Autocomplete, Box, Button, Dialog, DialogActions, DialogContent, DialogTitle, FormControl, FormControlLabel, FormHelperText, FormLabel,
+  InputAdornment, List, ListItem, ListItemText, Radio, RadioGroup, Stack, Switch, TextField, Typography, useMediaQuery, useTheme,
 } from '@mui/material';
 import { DateTimePicker } from '@mui/x-date-pickers/DateTimePicker';
 import dayjs, { type Dayjs } from 'dayjs';
 import { analyzeChange } from '../domain/analysis';
 import { computeCost } from '../domain/calc';
 import { US_STATES } from '../domain/constants';
+import { newPurchaseDefaults } from '../domain/defaults';
 import { findStation } from '../domain/stations';
 import { findDuplicates } from '../domain/duplicates';
 import { dateTime, gal, mpg, odo, usd2, usd3 } from '../domain/format';
-import { newId, type Purchase, type PurchaseInput, type Station } from '../domain/types';
+import { DRIVING_TYPES, newId, parseDrivingType, type DrivingType, type Purchase, type PurchaseInput, type Station } from '../domain/types';
 import { parseDecimal, validatePurchase } from '../domain/validate';
 import { useData } from '../state/DataContext';
 import { ConfirmDialog } from './ConfirmDialog';
@@ -33,13 +34,17 @@ export function PurchaseDialog({ editing, onClose }: Props) {
   // Cars that can receive purchases: active ones, plus the car of the purchase being edited.
   const selectable = cars.filter((c) => !c.archived || c.id === editing?.carId);
 
+  // New purchases pre-fill station, state and city from the latest-dated record (any car).
+  const [defaults] = useState(() => newPurchaseDefaults(purchases, stations));
+
   // Dropdown: the user's ordered station list, plus (when editing) the record's own brand if
   // it has since been removed from the list. "Other…" is always last.
   const brandNames = useMemo(() => {
     const names = stations.map((st) => st.name);
-    if (editing && editing.stationBrand && !names.includes(editing.stationBrand)) names.push(editing.stationBrand);
+    const own = editing ? editing.stationBrand : defaults.stationBrand;
+    if (own && !names.includes(own)) names.push(own);
     return names;
-  }, [stations, editing]);
+  }, [stations, editing, defaults]);
 
   const [carId, setCarId] = useState(() => {
     if (editing) return editing.carId;
@@ -53,7 +58,7 @@ export function PurchaseDialog({ editing, onClose }: Props) {
   const [flat, setFlat] = useState(editing && editing.flatDiscount ? editing.flatDiscount.toFixed(2) : '');
   const [odometer, setOdometer] = useState(editing ? String(editing.odometer) : '');
   const [brandChoice, setBrandChoice] = useState(() =>
-    editing ? editing.stationBrand : (stations.find((st) => st.isDefault)?.name ?? ''),
+    editing ? editing.stationBrand : defaults.stationBrand,
   );
   const [customBrand, setCustomBrand] = useState('');
   const defaultGasFor = (id: string) => cars.find((c) => c.id === id)?.defaultGasTypeId ?? '';
@@ -61,8 +66,10 @@ export function PurchaseDialog({ editing, onClose }: Props) {
   // Once the user picks a gas type themselves, changing the car no longer overwrites it.
   const [gasTouched, setGasTouched] = useState(!!editing);
   const [member, setMember] = useState(editing?.membershipUsed ?? false);
-  const [state, setState] = useState(editing?.state ?? meta.lastState ?? '');
-  const [city, setCity] = useState(editing?.city ?? meta.lastCity ?? '');
+  const [state, setState] = useState(editing ? editing.state : defaults.state);
+  const [city, setCity] = useState(editing ? editing.city : defaults.city);
+  // Existing records from before this field existed may stay blank; new records must choose.
+  const [driving, setDriving] = useState<DrivingType | ''>(editing ? (editing.drivingType ?? '') : 'city');
   const [submitted, setSubmitted] = useState(false);
   const [busy, setBusy] = useState(false);
   const [pending, setPending] = useState<Purchase | null>(null);
@@ -97,6 +104,7 @@ export function PurchaseDialog({ editing, onClose }: Props) {
     flat: nums.flat == null ? 'Enter a dollar amount (up to 2 decimals).' : '',
     odometer: nums.odometer == null ? 'Enter the odometer reading.' : nums.odometer <= 0 ? 'Must be greater than 0.' : '',
     brand: !brandChoice ? 'Choose a station brand.' : !brand ? 'Enter the station brand.' : '',
+    driving: driving || (editing && !editing.drivingType) ? '' : 'Choose highway, city, or mixed.',
     state: state ? '' : 'Choose a state.',
     city: '',
   };
@@ -115,6 +123,7 @@ export function PurchaseDialog({ editing, onClose }: Props) {
       stationBrand: brand,
       ...(gasTypeId ? { gasTypeId } : {}),
       membershipUsed: member,
+      ...(driving ? { drivingType: driving } : {}),
       state,
       city: city.trim(),
     };
@@ -122,7 +131,7 @@ export function PurchaseDialog({ editing, onClose }: Props) {
     const now = new Date().toISOString();
     return { ...input, id: editing?.id ?? newId(), createdAt: editing?.createdAt ?? now, updatedAt: now };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [hasErrors, when, carId, gallons, price, disc, flat, odometer, brand, gasTypeId, member, state, city, editing]);
+  }, [hasErrors, when, carId, gallons, price, disc, flat, odometer, brand, gasTypeId, member, driving, state, city, editing]);
 
   const analysis = useMemo(() => {
     if (!candidate) return null;
@@ -355,13 +364,38 @@ export function PurchaseDialog({ editing, onClose }: Props) {
               label="Membership used"
             />
 
+            <FormControl required={!editing || !!editing.drivingType} error={!!show('driving')}>
+              <FormLabel id="driving-label">Driving type</FormLabel>
+              <RadioGroup
+                row
+                aria-labelledby="driving-label"
+                value={driving}
+                onChange={(e) => setDriving(parseDrivingType(e.target.value) ?? '')}
+              >
+                {DRIVING_TYPES.map((d) => (
+                  <FormControlLabel
+                    key={d.value}
+                    value={d.value}
+                    control={<Radio sx={{ p: 1.5 }} />}
+                    label={d.label}
+                    sx={{ minHeight: 44 }}
+                  />
+                ))}
+              </RadioGroup>
+              <FormHelperText>{show('driving') || 'Driving since the previous fill-up'}</FormHelperText>
+            </FormControl>
+
             <Stack direction={{ xs: 'column', sm: 'row' }} spacing={2}>
               <TextField
                 select
                 required
                 label="State"
                 value={state}
-                onChange={(e) => setState(e.target.value)}
+                onChange={(e) => {
+                  setState(e.target.value);
+                  // A different state invalidates the pre-filled city (new purchases only).
+                  if (!editing && e.target.value !== defaults.state) setCity('');
+                }}
                 error={!!show('state')}
                 helperText={show('state')}
                 slotProps={{ select: { native: true }, inputLabel: { shrink: true } }}

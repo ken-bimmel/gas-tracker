@@ -3,6 +3,7 @@ import { analyzeChange } from './analysis';
 import { buildBackup, parseBackup, planMerge } from './backup';
 import { computeCost, deriveAll } from './calc';
 import { parseCsv, parsePurchaseCsv, purchasesToCsv, neutralize, toCsv } from './csv';
+import { newPurchaseDefaults } from './defaults';
 import { findDuplicates } from './duplicates';
 import { planCsvImport } from './importPlan';
 import { appendMissing, moveStation, moveToTop, normalizeOrder, seedStations, setDefaultStation } from './stations';
@@ -286,5 +287,56 @@ describe('gas stations', () => {
     const plan = planCsvImport(parsePurchaseCsv(csv).rows, [car('A', 'Civic')], [], { createMissingCars: false, includeDuplicates: false }, [], list);
     expect(plan.purchases.map((x) => x.stationBrand)).toEqual(['Shell', 'Pilot']);
     expect(plan.newStations.map((x) => x.name)).toEqual(['Pilot']);
+  });
+});
+
+describe('driving type', () => {
+  const cars = [car('A', 'Civic')];
+  it('exports and re-imports driving type, leaving blanks blank', () => {
+    const ps = [
+      buy('A', 100, '2026-01-01T10:00', { drivingType: 'highway' }),
+      buy('A', 400, '2026-01-10T10:00'),
+    ];
+    const csv = purchasesToCsv(cars, ps, deriveAll(cars, ps));
+    const parsed = parsePurchaseCsv(csv);
+    expect(parsed.rows.map((r) => r.purchase?.drivingType)).toEqual(['highway', undefined]);
+  });
+  it('accepts CSVs without the column and flags bad values', () => {
+    const base = 'Car,Date and time,Gallons,Price per gallon,Odometer,Station brand,State';
+    const ok = parsePurchaseCsv(`${base}\r\nCivic,2026-01-01T10:00,10,3.5,100,Shell,TX\r\n`);
+    expect(ok.rows[0].errors).toEqual([]);
+    const bad = parsePurchaseCsv(`${base},Driving type\r\nCivic,2026-01-01T10:00,10,3.5,100,Shell,TX,Offroad\r\n`);
+    expect(bad.rows[0].errors[0]).toMatch(/Driving type/);
+    const mixed = parsePurchaseCsv(`${base},Driving type\r\nCivic,2026-01-01T10:00,10,3.5,100,Shell,TX,mixed\r\n`);
+    expect(mixed.rows[0].purchase?.drivingType).toBe('mixed');
+  });
+  it('round-trips through JSON backup and rejects invalid values', () => {
+    const ps = [buy('A', 100, '2026-01-01T10:00', { drivingType: 'city' }), buy('A', 400, '2026-01-10T10:00')];
+    const back = parseBackup(buildBackup(cars, ps));
+    expect(back.purchases.map((p) => p.drivingType)).toEqual(['city', undefined]);
+    const bad = JSON.parse(buildBackup(cars, ps));
+    bad.purchases[0].drivingType = 'offroad';
+    expect(() => parseBackup(JSON.stringify(bad))).toThrow(/drivingType/);
+  });
+});
+
+describe('new purchase defaults', () => {
+  const st = (name: string, isDefault = false) => ({ id: name, name, order: 0, ...(isDefault ? { isDefault } : {}) });
+  it('is blank with no records and no default station', () => {
+    expect(newPurchaseDefaults([], [st('Shell')])).toEqual({ stationBrand: '', state: '', city: '' });
+  });
+  it('uses the default station when there are no records', () => {
+    expect(newPurchaseDefaults([], [st('Shell'), st('Costco', true)])).toEqual({ stationBrand: 'Costco', state: '', city: '' });
+  });
+  it('uses the latest-dated record of any car, ignoring back-dated entries and the default station', () => {
+    const ps = [
+      buy('A', 1, '2026-03-01T10:00', { stationBrand: 'BP', state: 'OK', city: 'Tulsa' }),
+      buy('B', 1, '2025-01-01T10:00', { stationBrand: 'Wawa', state: 'PA', city: 'Erie' }), // created last, dated earlier
+    ];
+    expect(newPurchaseDefaults(ps, [st('Costco', true)])).toEqual({ stationBrand: 'BP', state: 'OK', city: 'Tulsa' });
+  });
+  it('leaves city blank when the latest record has none', () => {
+    const ps = [buy('A', 1, '2026-03-01T10:00', { city: '' })];
+    expect(newPurchaseDefaults(ps, []).city).toBe('');
   });
 });
